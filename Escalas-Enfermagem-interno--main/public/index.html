@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EscalaEnf — Gerador de Escalas de Enfermagem</title>
+    <meta
+      name="description"
+      content="Sistema hospitalar interno para criação, validação de interjornada 12x36 e impressão de escalas mensais de enfermagem."
+    />
+    <!-- Folha de estilos CSS3 pura, 100% offline e sem dependência de Node/Tailwind -->
+    <link rel="stylesheet" href="/static/css/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- ==================================================================
+           BARRA SUPERIOR DE NAVEGAÇÃO (OCULTA NA IMPRESSÃO)
+           ================================================================== -->
+      <header class="top-bar no-print">
+        <div class="container top-bar-inner">
+          <!-- Zona 1: Espaço reservado para Logo do Hospital + Marca -->
+          <button type="button" id="brand-home-btn" class="brand-btn">
+            <div
+              class="logo-placeholder"
+              title="Espaço reservado para inserir a logo do hospital"
+            >
+              Logo Hospital
+            </div>
+            <span class="brand-name">EscalaEnf</span>
+          </button>
+
+          <!-- Zona 2: 4 Abas principais -->
+          <nav aria-label="Navegação principal" class="main-nav">
+            <button type="button" class="nav-tab is-active" data-tab="escala">Escala</button>
+            <button type="button" class="nav-tab" data-tab="equipe">Equipe</button>
+            <button type="button" class="nav-tab" data-tab="regras">Regras e Feriados</button>
+            <button type="button" class="nav-tab" data-tab="impressao">Impressão</button>
+          </nav>
+
+          <!-- Zona 3: Atalho rápido para Impressão / Exportação -->
+          <button type="button" id="top-export-btn" class="btn-top-primary">
+            <span aria-hidden="true">🖨</span>
+            <span>Exportar / Imprimir</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- ==================================================================
+           BARRA DE CONTEXTO DO WORKSPACE (SETOR, MÊS/ANO E STATUS)
+           ================================================================== -->
+      <section class="context-bar no-print">
+        <div class="container context-bar-inner">
+          <div class="context-controls">
+            <div class="field-inline">
+              <label for="sector-select" class="field-inline-label">Setor</label>
+              <select id="sector-select" class="select-context"></select>
+            </div>
+
+            <span class="context-sep" aria-hidden="true">/</span>
+
+            <div class="month-nav">
+              <button
+                type="button"
+                id="prev-month-btn"
+                class="btn-icon-context"
+                aria-label="Mês anterior"
+                title="Mês anterior"
+              >
+                ‹
+              </button>
+              <input
+                type="month"
+                id="month-picker"
+                class="input-month-context"
+                aria-label="Selecionar mês e ano"
+              />
+              <button
+                type="button"
+                id="next-month-btn"
+                class="btn-icon-context"
+                aria-label="Próximo mês"
+                title="Próximo mês"
+              >
+                ›
+              </button>
+            </div>
+          </div>
+
+          <div class="context-meta-actions">
+            <div id="context-summary" class="context-summary">
+              Carregando dados...
+            </div>
+            <button type="button" id="open-trocas-btn" class="btn-soft">
+              Gerenciar Trocas
+              <span id="trocas-pending-badge" class="pending-pill is-hidden">0</span>
+            </button>
+            <button type="button" id="auto-generate-btn" class="btn-primary-sm">
+               Gerar Escala Automática
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           CONTEÚDO PRINCIPAL (AS 4 ABAS SÃO RENDERIZADAS AQUI VIA JS PURO)
+           ================================================================== -->
+      <main class="main-content container">
+        <section id="tab-escala" class="tab-panel is-active"></section>
+        <section id="tab-equipe" class="tab-panel"></section>
+        <section id="tab-regras" class="tab-panel"></section>
+        <section id="tab-impressao" class="tab-panel"></section>
+      </main>
+    </div>
+
+    <!-- Toast discreto de confirmação/erro -->
+    <div id="toast-container" class="toast no-print is-hidden" role="status" aria-live="polite">
+      <span id="toast-icon" class="toast-icon">✓</span>
+      <span id="toast-text"></span>
+      <button type="button" id="toast-close-btn" class="toast-close" aria-label="Fechar aviso">
+        ✕
+      </button>
+    </div>
+
+    <!-- ==================================================================
+         MODAL 1: EDITOR RÁPIDO DE CÉLULA NA MATRIZ
+         ================================================================== -->
+    <div id="cell-modal-backdrop" class="modal-backdrop no-print is-hidden">
+      <div class="modal-card modal-md" role="dialog" aria-modal="true" aria-labelledby="cell-modal-title">
+        <div class="modal-header">
+          <div>
+            <h3 id="cell-modal-title" class="modal-title">Editar Turno</h3>
+            <p id="cell-modal-subtitle" class="modal-subtitle"></p>
+          </div>
+          <button type="button" class="btn-modal-close" data-close-modal="cell-modal-backdrop" aria-label="Fechar">
+            ✕
+          </button>
+        </div>
+        <div id="cell-modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- ==================================================================
+         MODAL 2: ADICIONAR / EDITAR COLABORADOR
+         ================================================================== -->
+    <div id="staff-modal-backdrop" class="modal-backdrop no-print is-hidden">
+      <div class="modal-card modal-md" role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
+        <div class="modal-header">
+          <h3 id="staff-modal-title" class="modal-title">Colaborador</h3>
+          <button type="button" class="btn-modal-close" data-close-modal="staff-modal-backdrop" aria-label="Fechar">
+            ✕
+          </button>
+        </div>
+        <form id="staff-form" class="modal-body form-stack">
+          <input type="hidden" id="staff-form-id" />
+          <div class="form-field">
+            <label for="staff-name">Nome Completo</label>
+            <input type="text" id="staff-name" required placeholder="Ex: Juliana Mendes Oliveira" />
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="staff-coren">Registro COREN</label>
+              <input type="text" id="staff-coren" class="font-mono" required placeholder="Ex: 812.440-TE" />
+            </div>
+            <div class="form-field">
+              <label for="staff-time">Horário Contratual</label>
+              <input
+                type="text"
+                id="staff-time"
+                class="font-mono"
+                list="schedule-time-presets"
+                required
+                placeholder="Ex: 08:00 - 17:00 ou 07:00 - 19:00"
+              />
+              <datalist id="schedule-time-presets">
+                <option value="07:00 - 19:00"></option>
+                <option value="19:00 - 07:00"></option>
+                <option value="08:00 - 17:00"></option>
+                <option value="08:00 - 18:00"></option>
+                <option value="07:00 - 16:00"></option>
+                <option value="07:00 - 13:00"></option>
+                <option value="13:00 - 19:00"></option>
+              </datalist>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="staff-role">Função</label>
+              <select id="staff-role">
+                <option value="Enfermeiro Assistencial">Enfermeiro Assistencial</option>
+                <option value="Técnico de Enfermagem">Técnico de Enfermagem</option>
+                <option value="Coordenador">Coordenador</option>
+                <option value="Enfermeiro RT">Enfermeiro RT</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="staff-regime">Regime / Escala</label>
+              <select id="staff-regime">
+                <option value="12x36">Plantão 12x36</option>
+                <option value="5x2">Escala 5x2 (Seg a Sex)</option>
+                <option value="6x1">Escala 6x1 (Seg a Sáb)</option>
+                <option value="diarista">Diarista / Liderança</option>
+                <option value="volante">Volante / Sob Demanda</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="staff-group">Bloco / Turno</label>
+              <select id="staff-group">
+                <option value="diurno">Assistencial Diurno (D)</option>
+                <option value="noturno">Assistencial Noturno (N)</option>
+                <option value="lideranca">Liderança (Diarista)</option>
+              </select>
+            </div>
+            <div class="form-field" id="staff-parity-wrapper">
+              <label for="staff-parity">Paridade Base 12x36</label>
+              <select id="staff-parity">
+                <option value="impar">Dias Ímpares</option>
+                <option value="par">Dias Pares</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="checkbox-inline-field">
+            <input type="checkbox" id="staff-ferista" />
+            <span>Colaborador Ferista / Equipe Volante (cobre férias e afastamentos)</span>
+          </label>
+
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" data-close-modal="staff-modal-backdrop">
+              Cancelar
+            </button>
+            <button type="submit" class="btn-primary">Salvar Colaborador</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================================================================
+         MODAL 3: PROGRAMAR FÉRIAS / AFASTAMENTO
+         ================================================================== -->
+    <div id="vacation-modal-backdrop" class="modal-backdrop no-print is-hidden">
+      <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="vacation-modal-title">
+        <div class="modal-header">
+          <h3 id="vacation-modal-title" class="modal-title">Programar Férias / Afastamento</h3>
+          <button type="button" class="btn-modal-close" data-close-modal="vacation-modal-backdrop" aria-label="Fechar">
+            ✕
+          </button>
+        </div>
+        <form id="vacation-form" class="modal-body form-stack">
+          <input type="hidden" id="vacation-staff-id" />
+          <p class="text-muted-sm">
+            Colaborador: <strong id="vacation-staff-name"></strong>
+          </p>
+
+          <div class="form-field">
+            <label for="vacation-type">Tipo de Ocorrência</label>
+            <select id="vacation-type">
+              <option value="FERIAS">FÉRIAS</option>
+              <option value="AFASTAMENTO">AFASTAMENTO (Licença / INSS)</option>
+            </select>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="vacation-start">Data Inicial</label>
+              <input type="date" id="vacation-start" class="font-mono" required />
+            </div>
+            <div class="form-field">
+              <label for="vacation-end">Data Final</label>
+              <input type="date" id="vacation-end" class="font-mono" required />
+            </div>
+          </div>
+
+          <div id="vacation-preview" class="info-box-green"></div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" data-close-modal="vacation-modal-backdrop">
+              Cancelar
+            </button>
+            <button type="submit" class="btn-primary">Aplicar na Escala</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================================================================
+         MODAL 4: GERENCIAR TROCAS DE PLANTÃO (FLUXO DE APROVAÇÃO)
+         ================================================================== -->
+    <div id="trocas-modal-backdrop" class="modal-backdrop no-print is-hidden">
+      <div class="modal-card modal-lg" role="dialog" aria-modal="true" aria-labelledby="trocas-modal-title">
+        <div class="modal-header">
+          <div>
+            <h3 id="trocas-modal-title" class="modal-title">Gerenciar Trocas de Plantão</h3>
+            <p id="trocas-modal-subtitle" class="modal-subtitle"></p>
+          </div>
+          <button type="button" class="btn-modal-close" data-close-modal="trocas-modal-backdrop" aria-label="Fechar">
+            ✕
+          </button>
+        </div>
+        <div class="modal-body stack-md" style="max-height:80vh;overflow-y:auto;">
+          <form id="troca-form" class="troca-form-box form-stack">
+            <div style="font-size:13px;font-weight:700;color:var(--brand-dark);">
+              Solicitar Nova Troca (inicia sempre como PENDENTE)
+            </div>
+            <div class="troca-form-grid">
+              <div class="form-field">
+                <label for="troca-solicitante">Solicitante (quem cede o plantão)</label>
+                <select id="troca-solicitante" required></select>
+              </div>
+              <div class="form-field">
+                <label for="troca-dia">Dia do Mês</label>
+                <input type="number" id="troca-dia" class="font-mono" min="1" max="31" value="1" required />
+              </div>
+              <div class="form-field">
+                <label for="troca-turno-preview">Turno Atual</label>
+                <input type="text" id="troca-turno-preview" class="font-mono" readonly />
+              </div>
+              <div class="form-field">
+                <label for="troca-substituto">Substituto (quem assume)</label>
+                <select id="troca-substituto" required></select>
+              </div>
+            </div>
+            <div id="troca-error-box" class="alert-error-box is-hidden"></div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn-primary">Solicitar Troca (Pendente)</button>
+            </div>
+          </form>
+
+          <div>
+            <h4 style="margin:0 0 0.6rem;font-size:13px;color:var(--slate-800);">
+              Solicitações e Histórico da Competência
+            </h4>
+            <div id="trocas-list" class="trocas-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scripts em JS puro modular -->
+    <script type="module" src="/static/js/app.js"></script>
+  </body>
+</html>
